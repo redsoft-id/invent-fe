@@ -91,10 +91,11 @@
 		onNavigate?.();
 	}
 
-	function handleLogout(): void {
-		session.logout();
+
+	async function handleLogout(): Promise<void> {
+		await session.logout();
 		onNavigate?.();
-		void goto('/');
+		await goto('/');
 	}
 </script>
 

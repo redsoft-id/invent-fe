@@ -7,7 +7,7 @@
 	let { children }: { children: Snippet } = $props();
 
 	$effect(() => {
-		session.hydrate();
+		void session.hydrate();
 	});
 
 	const alertClass: Record<ToastKind, string> = {

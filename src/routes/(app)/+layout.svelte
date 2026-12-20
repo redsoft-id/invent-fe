@@ -9,16 +9,16 @@
 	let drawerOpen = $state(false);
 
 	// Hydrate synchronously because ssr = false inside (app)
-	session.hydrate();
+	void session.hydrate();
 
 	$effect(() => {
-		if (!session.user) {
+		if (session.hydrated && !session.user) {
 			void goto('/', { replaceState: true });
 		}
 	});
 </script>
 
-{#if session.user}
+{#if session.hydrated && session.user}
 	<div class="drawer min-h-dvh bg-base-200/40 lg:drawer-open">
 		<input
 			id="app-drawer"

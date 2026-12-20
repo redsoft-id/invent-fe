@@ -1,82 +1,65 @@
-import type { Role, User } from '#lib/types/models.ts';
+import {
+	getSessionUser,
+	loginAsDemoRole,
+	loginByEmail as authLoginByEmail,
+	logout as authLogout
+} from '#lib/services/auth.service.ts';
 import { getPendingReceiveCount } from '#lib/services/inventory.service.ts';
-import { readDb, resetDemoData } from '#lib/services/storage.ts';
-
-const SESSION_USER_KEY = 'stockflow_session_user_id';
+import { resetDemoData } from '#lib/services/storage.ts';
+import type { Role, User } from '#lib/types/models.ts';
 
 class SessionStore {
 	user = $state<User | null>(null);
 	pendingReceiveCount = $state(0);
 	dataVersion = $state(0);
-	#hydrated = false;
+	hydrated = $state(false);
 
-	hydrate(): User | null {
+	#hydratePromise: Promise<User | null> | null = null;
+	#sessionSeq = 0;
+
+	async hydrate(): Promise<User | null> {
 		if (typeof localStorage === 'undefined') return null;
+		if (this.hydrated) return this.user;
+		if (this.#hydratePromise) return this.#hydratePromise;
 
-		if (!this.#hydrated) {
-			this.#hydrated = true;
-			const savedUserId = localStorage.getItem(SESSION_USER_KEY);
-			if (savedUserId) {
-				const db = readDb();
-				const found = db.users.find((u) => u.id === savedUserId && u.isActive) ?? null;
-				this.user = found;
-				if (!found) {
-					localStorage.removeItem(SESSION_USER_KEY);
+		const seq = this.#sessionSeq;
+		this.#hydratePromise = (async () => {
+			try {
+				const found = await getSessionUser();
+				if (seq === this.#sessionSeq) {
+					this.user = found;
+				}
+				return this.user;
+			} finally {
+				this.hydrated = true;
+				this.#hydratePromise = null;
+				if (seq === this.#sessionSeq) {
+					await this.refreshPendingCount();
 				}
 			}
-			void this.refreshPendingCount();
-		}
+		})();
 
-		return this.user;
+		return this.#hydratePromise;
 	}
 
-	/** Mock login (can be delegated to auth.service.ts later). */
-	loginByEmail(email: string): User {
-		const normalized = email.trim().toLowerCase();
-		if (!normalized) {
-			throw new Error('Enter your email address.');
-		}
-
-		const db = readDb();
-		const found = db.users.find((u) => u.email.toLowerCase() === normalized);
-		if (!found) {
-			throw new Error('No account found with that email.');
-		}
-		if (!found.isActive) {
-			throw new Error('This account is inactive. Contact an Admin.');
-		}
-
-		this.#setSession(found);
-		return found;
+	async loginByEmail(email: string): Promise<User> {
+		const user = await authLoginByEmail(email);
+		this.#setSession(user);
+		return user;
 	}
 
-	/** Quick one-click demo login for /, favoring Operations Staff so Receive (1) lights up. */
-	loginAsRole(role: Role): User {
-		const db = readDb();
-		let found: User | undefined;
-
-		if (role === 'staff') {
-			found =
-				db.users.find((u) => u.id === 'usr-ops' && u.isActive) ??
-				db.users.find((u) => u.role === 'staff' && u.isActive);
-		} else {
-			found = db.users.find((u) => u.role === role && u.isActive);
-		}
-
-		if (!found) {
-			throw new Error(`No active demo user found for role "${role}".`);
-		}
-
-		this.#setSession(found);
-		return found;
+	async loginAsRole(role: Role): Promise<User> {
+		const user = await loginAsDemoRole(role);
+		this.#setSession(user);
+		return user;
 	}
 
-	logout(): void {
+	async logout(): Promise<void> {
+		this.#sessionSeq += 1;
 		this.user = null;
 		this.pendingReceiveCount = 0;
-		if (typeof localStorage !== 'undefined') {
-			localStorage.removeItem(SESSION_USER_KEY);
-		}
+		this.hydrated = true;
+		await authLogout();
 	}
 
 	async refreshPendingCount(): Promise<void> {
@@ -85,9 +68,12 @@ class SessionStore {
 			this.pendingReceiveCount = 0;
 			return;
 		}
+
+		const seq = this.#sessionSeq;
 		const count = await getPendingReceiveCount(current);
-		// Guard against stale async updates if the user logged out or switched roles mid-call
-		if (this.user?.id === current.id) {
+
+		// Ignore stale async results if the user logged out or switched roles mid-call
+		if (seq === this.#sessionSeq && this.user?.id === current.id) {
 			this.pendingReceiveCount = count;
 		}
 	}
@@ -104,19 +90,18 @@ class SessionStore {
 			const stillExists =
 				fresh.users.find((u) => u.id === this.user?.id && u.isActive) ?? null;
 			this.user = stillExists;
-			if (!stillExists && typeof localStorage !== 'undefined') {
-				localStorage.removeItem(SESSION_USER_KEY);
+			if (!stillExists) {
+				this.#sessionSeq += 1;
+				void authLogout();
 			}
 		}
 		this.notifyDataChanged();
 	}
 
 	#setSession(user: User): void {
+		this.#sessionSeq += 1;
 		this.user = user;
-		this.#hydrated = true;
-		if (typeof localStorage !== 'undefined') {
-			localStorage.setItem(SESSION_USER_KEY, user.id);
-		}
+		this.hydrated = true;
 		void this.refreshPendingCount();
 	}
 }

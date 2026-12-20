@@ -7,28 +7,38 @@
 	let email = $state('');
 	let password = $state('');
 	let errorMessage = $state('');
+	let submitting = $state(false);
 
-	function handleSubmit(event: SubmitEvent): void {
+	async function handleSubmit(event: SubmitEvent): Promise<void> {
 		event.preventDefault();
+		if (submitting) return;
 		errorMessage = '';
+		submitting = true;
 
 		try {
-			const user = session.loginByEmail(email);
+			const user = await session.loginByEmail(email);
 			toast.success(`Signed in as ${user.name}.`);
-			void goto('/dashboard');
+			await goto('/dashboard');
 		} catch (err) {
 			errorMessage = err instanceof Error ? err.message : 'Unable to sign in.';
+		} finally {
+			submitting = false;
 		}
 	}
 
-	function handleDemoLogin(role: Role): void {
+	async function handleDemoLogin(role: Role): Promise<void> {
+		if (submitting) return;
 		errorMessage = '';
+		submitting = true;
+
 		try {
-			const user = session.loginAsRole(role);
+			const user = await session.loginAsRole(role);
 			toast.success(`Demo mode: ${user.name}`);
-			void goto('/dashboard');
+			await goto('/dashboard');
 		} catch (err) {
 			errorMessage = err instanceof Error ? err.message : 'Unable to start demo session.';
+		} finally {
+			submitting = false;
 		}
 	}
 
@@ -167,6 +177,7 @@
 						placeholder="admin@stockflow.local"
 						autocomplete="email"
 						bind:value={email}
+						disabled={submitting}
 					/>
 				</fieldset>
 
@@ -178,10 +189,16 @@
 						placeholder="Any password (demo mode)"
 						autocomplete="current-password"
 						bind:value={password}
+						disabled={submitting}
 					/>
 				</fieldset>
 
-				<button type="submit" class="btn btn-primary w-full">Sign In</button>
+				<button type="submit" class="btn btn-primary w-full" disabled={submitting}>
+					{#if submitting}
+						<span class="loading loading-spinner loading-xs"></span>
+					{/if}
+					Sign In
+				</button>
 			</form>
 
 			<div class="divider text-xs text-base-content/50">Quick demo access</div>
@@ -191,6 +208,7 @@
 					<button
 						type="button"
 						class="btn btn-outline h-auto justify-between border-base-300 bg-base-100 px-4 py-3 text-left font-normal hover:border-primary/40 hover:bg-primary/5 hover:text-base-content"
+						disabled={submitting}
 						onclick={() => handleDemoLogin(demo.role)}
 					>
 						<span>
