@@ -20,6 +20,7 @@
 	// Form state
 	let date = $state(todayIsoDate());
 	let note = $state('');
+	let refNumber = $state('');
 	let lines = $state<DocumentLine[]>([]);
 	let formError = $state('');
 	let submitting = $state(false);
@@ -63,6 +64,7 @@
 
 	const canSubmit = $derived(
 		Boolean(centralDivision) &&
+			Boolean(refNumber.trim()) &&
 			lines.length > 0 &&
 			lines.every((l) => Number.isFinite(l.qty) && l.qty > 0)
 	);
@@ -82,10 +84,14 @@
 		formError = '';
 		submitting = true;
 		try {
-			const created = await receiveStock({ date, note, lines }, session.user);
-			toast.success(`Recorded ${created.refNo} into ${centralDivision?.name ?? 'Central Warehouse'}.`);
+			await receiveStock(
+				{ toDivisionId: centralDivision?.id ?? '', date, note, refNumber, lines },
+				session.user
+			);
+			toast.success(`Recorded ${refNumber.trim()} into ${centralDivision?.name ?? 'Central Warehouse'}.`);
 			lines = [];
 			note = '';
+			refNumber = '';
 			date = todayIsoDate();
 			session.notifyDataChanged();
 		} catch (err) {
@@ -153,11 +159,23 @@
 				</fieldset>
 
 				<fieldset class="fieldset">
-					<legend class="fieldset-legend">Note / Supplier Ref (optional)</legend>
+					<legend class="fieldset-legend">Reference Number</legend>
 					<input
 						type="text"
 						class="input w-full"
-						placeholder="e.g. PO-2026-084 / Supplier A"
+						placeholder="e.g. 123/PO/26"
+						bind:value={refNumber}
+						required
+						disabled={submitting}
+					/>
+				</fieldset>
+
+				<fieldset class="fieldset md:col-span-3">
+					<legend class="fieldset-legend">Notes (optional)</legend>
+					<input
+						type="text"
+						class="input w-full"
+						placeholder="e.g. Supplier A"
 						bind:value={note}
 						disabled={submitting}
 					/>
@@ -169,16 +187,17 @@
 
 			<div class="flex flex-col gap-3 border-t border-base-200 pt-4 sm:flex-row sm:items-center sm:justify-between">
 				<p class="text-xs text-base-content/55">
-					A reference ID (e.g. <span class="font-mono">RCV-002</span>) is generated automatically on submit.
+					Enter the supplier reference number. Item notes can be added on each line.
 				</p>
 				<div class="flex items-center gap-2">
 					<button
 						type="button"
 						class="btn btn-ghost btn-sm"
-						disabled={submitting || (lines.length === 0 && !note)}
+						disabled={submitting || (lines.length === 0 && !note && !refNumber)}
 						onclick={() => {
 							lines = [];
 							note = '';
+							refNumber = '';
 							formError = '';
 						}}
 					>

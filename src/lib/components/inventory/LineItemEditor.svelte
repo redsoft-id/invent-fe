@@ -237,6 +237,9 @@
 							<th class="text-right">Available</th>
 						{/if}
 						<th class="w-44 text-right">Quantity</th>
+						{#if mode === 'add'}
+							<th>Line note</th>
+						{/if}
 						<th class="w-20 text-right">Action</th>
 					</tr>
 				</thead>
@@ -288,6 +291,18 @@
 									<p class="mt-1 text-[11px] font-medium text-error">{rowError}</p>
 								{/if}
 							</td>
+							{#if mode === 'add'}
+								<td>
+									<input
+										type="text"
+										class="input input-sm w-full"
+										placeholder="Optional item note"
+										aria-label={`Note for ${item?.name ?? line.itemId}`}
+										bind:value={line.notes}
+										{disabled}
+									/>
+								</td>
+							{/if}
 							<td class="text-right">
 								<button
 									type="button"
@@ -307,6 +322,9 @@
 							{lines.length} item line{lines.length === 1 ? '' : 's'}
 						</td>
 						<td class="text-right font-mono">{totalUnits} total units</td>
+						{#if mode === 'add'}
+							<td></td>
+						{/if}
 						<td></td>
 					</tr>
 				</tfoot>

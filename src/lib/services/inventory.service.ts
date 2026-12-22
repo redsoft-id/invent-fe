@@ -6,7 +6,6 @@ import type {
 	DocumentLine,
 	InventoryDocument,
 	Item,
-	ReceiveStockInput,
 	SendTransferInput,
 	User
 } from '#lib/types/models.ts';
@@ -19,6 +18,16 @@ import {
 	todayIsoDate,
 	updateDb
 } from '#lib/services/storage.ts';
+
+interface ReceiveStockInput {
+	toDivisionId: string;
+	date: string;
+	note: string;
+	refNumber: string;
+	lines: DocumentLine[];
+}
+
+const API_BASE_PATH = '/api';
 
 function getCentralDivision(db: DatabaseState): Division {
 	const central = db.divisions.find((d) => d.isCentral && d.isActive);
@@ -80,49 +89,54 @@ function assertSufficientStock(
 export async function receiveStock(
 	input: ReceiveStockInput,
 	actor: User
-): Promise<InventoryDocument> {
+): Promise<void> {
 	if (!canAccess(actor.role, 'tx.receive-stock')) {
 		throw new Error('You do not have permission to receive supplier stock.');
 	}
 
-	return updateDb((db) => {
-		const central = getCentralDivision(db);
-		const { normalized } = validateAndNormalizeLines(db, input.lines);
-		const date = input.date?.trim() || todayIsoDate();
-		const note = input.note?.trim() ?? '';
-		const refNo = nextRefNo(db, 'RECEIVE_STOCK');
+	const refNumber = input.refNumber.trim();
+	if (!refNumber) throw new Error('Reference number is required.');
+	if (!input.date.trim()) throw new Error('Receipt date is required.');
+	if (!input.lines.length) throw new Error('Add at least one item line.');
 
-		const doc: InventoryDocument = {
-			id: createId('doc'),
-			refNo,
-			type: 'RECEIVE_STOCK',
-			status: 'COMPLETED',
-			date,
-			note,
-			fromDivisionId: null,
-			toDivisionId: central.id,
-			lines: normalized,
-			createdBy: actor.name
+	const divisionId = Number(input.toDivisionId);
+	if (!Number.isSafeInteger(divisionId) || divisionId <= 0) {
+		throw new Error('The receiving warehouse has an invalid division ID.');
+	}
+
+	const items = input.lines.map((line) => {
+		const itemId = Number(line.itemId);
+		if (!Number.isSafeInteger(itemId) || itemId <= 0) {
+			throw new Error('A selected item has an invalid item ID.');
+		}
+		if (!Number.isFinite(line.qty) || line.qty <= 0) {
+			throw new Error('Item quantities must be greater than 0.');
+		}
+		return {
+			item_id: itemId,
+			qty: line.qty,
+			notes: line.notes?.trim() ?? ''
 		};
-
-		db.documents.push(doc);
-		db.ledger.push(
-			...buildLedgerRows({
-				date,
-				refNo,
-				documentId: doc.id,
-				movementType: 'RECEIVE_STOCK',
-				divisionId: central.id,
-				counterpartyDivisionId: null,
-				actorName: actor.name,
-				note,
-				lines: normalized,
-				direction: 1
-			})
-		);
-
-		return doc;
 	});
+
+	const response = await fetch(`${API_BASE_PATH}/transfers/stock-in`, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({
+			to_division_id: divisionId,
+			notes: input.note.trim(),
+			received_at: input.date,
+			created_by: actor.name,
+			ref_number: refNumber,
+			items
+		})
+	});
+	if (!response.ok) {
+		const details = (await response.text()).trim();
+		throw new Error(
+			`POST /transfers/stock-in failed (${response.status} ${response.statusText})${details ? `: ${details}` : ''}.`
+		);
+	}
 }
 
 export async function sendTransfer(

@@ -10,7 +10,7 @@ During local development, master data is read from `http://127.0.0.1:3000` throu
 - `GET /items`: `item_id`, `sku`, `item_name`, `unit`, `is_active`
 - `GET /divisions`: `division_id`, `code`, `name`, `is_central`, `is_active`
 
-IDs may be strings or numbers. Roles must be `admin`, `central`, or `staff`. These endpoints are read-only integrations; create, edit, deactivate, and inventory operations still use the local demo store.
+IDs may be strings or numbers. Roles must be `admin`, `central`, or `staff`. These master data endpoints are read-only integrations. Receive Stock submissions are sent to `POST /transfers/stock-in` with the selected central division, receipt date, user, reference number, notes, and item lines. Other create, edit, deactivate, and inventory operations still use the local demo store.
 
 For deployment, configure the hosting server to proxy `/api` to the API service, or configure the API URL and CORS policy for that environment.
 

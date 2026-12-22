@@ -42,6 +42,7 @@ export interface Item {
 export interface DocumentLine {
 	itemId: string;
 	qty: number; // Always > 0
+	notes?: string;
 }
 
 export interface InventoryDocument {
