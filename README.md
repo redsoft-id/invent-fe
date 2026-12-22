@@ -2,6 +2,18 @@
 
 Everything you need to build a Svelte project, powered by [`sv`](https://github.com/sveltejs/cli).
 
+## Master data API
+
+During local development, master data is read from `http://127.0.0.1:3000` through the Vite `/api` proxy:
+
+- `GET /users`: `user_id`, `full_name`, `email`, `role`, `division_id`, `is_active`
+- `GET /items`: `item_id`, `sku`, `item_name`, `unit`, `is_active`
+- `GET /divisions`: `division_id`, `code`, `name`, `is_central`, `is_active`
+
+IDs may be strings or numbers. Roles must be `admin`, `central`, or `staff`. These endpoints are read-only integrations; create, edit, deactivate, and inventory operations still use the local demo store.
+
+For deployment, configure the hosting server to proxy `/api` to the API service, or configure the API URL and CORS policy for that environment.
+
 ## Creating a project
 
 If you're seeing this, you've probably already done this step. Congrats!
@@ -37,10 +49,10 @@ npx sv add tailwindcss
 Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
 
 ```sh
-npm run dev
+pnpm run dev
 
 # or start the server and open the app in a new browser tab
-npm run dev -- --open
+pnpm run dev -- --open
 ```
 
 ## Building
@@ -48,7 +60,7 @@ npm run dev -- --open
 To create a production version of your app:
 
 ```sh
-npm run build
+pnpm run build
 ```
 
 You can preview the production build with `npm run preview`.

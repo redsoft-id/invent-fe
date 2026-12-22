@@ -36,6 +36,70 @@ export interface UserInput {
 }
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const API_BASE_PATH = '/api';
+
+type ApiRecord = Record<string, unknown>;
+
+function isRecord(value: unknown): value is ApiRecord {
+	return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+async function getApiRecords(endpoint: string): Promise<ApiRecord[]> {
+	const response = await fetch(`${API_BASE_PATH}/${endpoint}`);
+	if (!response.ok) {
+		throw new Error(`GET /${endpoint} failed (${response.status} ${response.statusText}).`);
+	}
+
+	const payload: unknown = await response.json();
+	if (!Array.isArray(payload) || !payload.every(isRecord)) {
+		throw new Error(`GET /${endpoint} must return an array of objects.`);
+	}
+	return payload;
+}
+
+function requiredString(record: ApiRecord, field: string, endpoint: string): string {
+	const value = record[field];
+	if (typeof value !== 'string' || !value.trim()) {
+		throw new Error(`GET /${endpoint} returned an invalid "${field}" field.`);
+	}
+	return value;
+}
+
+function requiredId(record: ApiRecord, field: string, endpoint: string): string {
+	const value = record[field];
+	if (
+		(typeof value !== 'string' && typeof value !== 'number') ||
+		(typeof value === 'string' && !value.trim()) ||
+		(typeof value === 'number' && !Number.isFinite(value))
+	) {
+		throw new Error(`GET /${endpoint} returned an invalid "${field}" field.`);
+	}
+	return String(value);
+}
+
+function requiredBoolean(record: ApiRecord, field: string, endpoint: string): boolean {
+	const value = record[field];
+	if (typeof value !== 'boolean') {
+		throw new Error(`GET /${endpoint} returned an invalid "${field}" field.`);
+	}
+	return value;
+}
+
+function requiredRole(record: ApiRecord): Role {
+
+	console.log('record:', record);
+	
+	switch (requiredString(record, 'role', 'users')) {
+		case 'admin':
+			return 'admin';
+		case 'central':
+			return 'central';
+		case 'staff':
+			return 'staff';
+		default:
+			throw new Error('GET /users returned an unsupported "role" field.');
+	}
+}
 
 function assertMasterAccess(
 	actor: User,
@@ -52,16 +116,25 @@ function assertMasterAccess(
 // ---------------------------------------------------------------------------
 
 export async function getDivisions(): Promise<Division[]> {
-	const db = readDb();
-	return [...db.divisions].sort((a, b) => {
-		if (a.isCentral !== b.isCentral) return a.isCentral ? -1 : 1;
-		return a.name.localeCompare(b.name);
-	});
+	const records = await getApiRecords('divisions');
+	return records
+		.map((record) => ({
+			id: requiredId(record, 'division_id', 'divisions'),
+			code: requiredString(record, 'code', 'divisions'),
+			name: requiredString(record, 'name', 'divisions'),
+			isCentral: requiredBoolean(record, 'is_central', 'divisions'),
+			isActive: requiredBoolean(record, 'is_active', 'divisions')
+		}))
+		.sort((a, b) => {
+			if (a.isCentral !== b.isCentral) return a.isCentral ? -1 : 1;
+			return a.name.localeCompare(b.name);
+		});
 }
 
 export async function getDivisionSummaries(): Promise<DivisionSummary[]> {
 	const db = readDb();
 	const balances = computeAllBalances(db);
+	const [divisions, users] = await Promise.all([getDivisions(), getUsers()]);
 
 	const onHandByDiv = new Map<string, number>();
 	for (const row of balances) {
@@ -69,7 +142,7 @@ export async function getDivisionSummaries(): Promise<DivisionSummary[]> {
 	}
 
 	const activeUsersByDiv = new Map<string, number>();
-	for (const user of db.users) {
+	for (const user of users) {
 		if (user.isActive && user.divisionId) {
 			activeUsersByDiv.set(user.divisionId, (activeUsersByDiv.get(user.divisionId) ?? 0) + 1);
 		}
@@ -86,17 +159,12 @@ export async function getDivisionSummaries(): Promise<DivisionSummary[]> {
 		}
 	}
 
-	return [...db.divisions]
-		.sort((a, b) => {
-			if (a.isCentral !== b.isCentral) return a.isCentral ? -1 : 1;
-			return a.name.localeCompare(b.name);
-		})
-		.map((div) => ({
+	return divisions.map((div) => ({
 			...div,
 			activeUserCount: activeUsersByDiv.get(div.id) ?? 0,
 			totalOnHand: onHandByDiv.get(div.id) ?? 0,
 			pendingTransferCount: pendingByDiv.get(div.id) ?? 0
-		}));
+	}));
 }
 
 export async function saveDivision(input: DivisionInput, actor: User): Promise<Division> {
@@ -199,6 +267,7 @@ export async function setDivisionActive(
 export async function getItemSummaries(): Promise<ItemSummary[]> {
 	const db = readDb();
 	const balances = computeAllBalances(db);
+	const records = await getApiRecords('items');
 
 	const onHandByItem = new Map<string, number>();
 	const inTransitByItem = new Map<string, number>();
@@ -208,7 +277,14 @@ export async function getItemSummaries(): Promise<ItemSummary[]> {
 		inTransitByItem.set(row.itemId, (inTransitByItem.get(row.itemId) ?? 0) + row.inTransitIn);
 	}
 
-	return [...db.items]
+	return records
+		.map((record) => ({
+			id: requiredId(record, 'item_id', 'items'),
+			sku: requiredString(record, 'sku', 'items'),
+			name: requiredString(record, 'item_name', 'items'),
+			unit: requiredString(record, 'unit', 'items'),
+			isActive: requiredBoolean(record, 'is_active', 'items')
+		}))
 		.sort((a, b) => a.name.localeCompare(b.name))
 		.map((item) => ({
 			...item,
@@ -274,8 +350,29 @@ export async function setItemActive(id: string, isActive: boolean, actor: User):
 // ---------------------------------------------------------------------------
 
 export async function getUsers(): Promise<User[]> {
-	const db = readDb();
-	return [...db.users].sort((a, b) => a.name.localeCompare(b.name));
+	const records = await getApiRecords('users');
+	console.log('getUsers() => records:', records);
+
+	return records
+		.map((record) => {
+			const divisionId = record.division_id;
+			if (
+				divisionId !== null &&
+				(typeof divisionId !== 'string' && typeof divisionId !== 'number')
+			) {
+				throw new Error('GET /users returned an invalid "division_id" field.');
+			}
+
+			return {
+				id: requiredId(record, 'user_id', 'users'),
+				name: requiredString(record, 'full_name', 'users'),
+				email: requiredString(record, 'email', 'users'),
+				role: requiredRole(record),
+				divisionId: divisionId === null ? null : String(divisionId),
+				isActive: requiredBoolean(record, 'is_active', 'users')
+			};
+		})
+		.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export async function saveUser(input: UserInput, actor: User): Promise<User> {
