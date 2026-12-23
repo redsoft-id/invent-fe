@@ -45,6 +45,14 @@ export interface DocumentLine {
 	notes?: string;
 }
 
+export interface SendTransferInput {
+	fromDivisionId: string;
+	toDivisionId: string;
+	date: string;
+	note: string;
+	lines: DocumentLine[];
+}
+
 export interface InventoryDocument {
 	id: string;
 	refNo: string; // Auto-generated: RCV-001, SND-001, CON-001

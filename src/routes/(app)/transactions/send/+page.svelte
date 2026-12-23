@@ -3,7 +3,11 @@
 	import DocumentCard from '#lib/components/inventory/DocumentCard.svelte';
 	import LineItemEditor from '#lib/components/inventory/LineItemEditor.svelte';
 	import PageHeader from '#lib/components/layout/PageHeader.svelte';
-	import { getDocuments, getOnHandMap, sendTransfer } from '#lib/services/inventory.service.ts';
+	import {
+		getDocuments,
+		getStockBalanceMap,
+		sendTransfer
+	} from '#lib/services/inventory.service.ts';
 	import { getDivisions, getItemSummaries } from '#lib/services/master.service.ts';
 	import { todayIsoDate } from '#lib/services/storage.ts';
 	import { session } from '#lib/state/session.svelte.ts';
@@ -38,7 +42,7 @@
 				getDocuments()
 			]);
 			const central = divData.find((d) => d.isCentral && d.isActive);
-			const stockMap = central ? await getOnHandMap(central.id) : {};
+			const stockMap = central ? await getStockBalanceMap(central.id) : {};
 
 			if (seq === requestSeq) {
 				divisions = divData;
@@ -94,17 +98,21 @@
 	async function handleSubmit(event: SubmitEvent): Promise<void> {
 		event.preventDefault();
 		if (!session.user) return;
+		if (!centralDivision) {
+			formError = 'No active Central Warehouse division is configured.';
+			return;
+		}
 
 		formError = '';
 		submitting = true;
 		try {
 			const targetName =
 				divisions.find((d) => d.id === toDivisionId)?.name ?? 'destination division';
-			const created = await sendTransfer(
-				{ toDivisionId, date, note, lines },
+			const refNumber = await sendTransfer(
+				{ fromDivisionId: centralDivision.id, toDivisionId, date, note, lines },
 				session.user
 			);
-			toast.success(`${created.refNo} dispatched to ${targetName} (In-Transit).`);
+			toast.success(`${refNumber} dispatched to ${targetName} (In-Transit).`);
 			lines = [];
 			note = '';
 			date = todayIsoDate();

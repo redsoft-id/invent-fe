@@ -1,5 +1,5 @@
 import { canAccess } from '#lib/auth/permissions.ts';
-import { computeAllBalances, readDb } from '#lib/services/storage.ts';
+import { readDb } from '#lib/services/storage.ts';
 import type {
 	LedgerEntry,
 	LedgerMovementType,
@@ -52,6 +52,48 @@ function resolveDivisionFilter(actor: User, requested?: string): string | null |
 	return null;
 }
 
+type ApiRecord = Record<string, unknown>;
+
+function isApiRecord(value: unknown): value is ApiRecord {
+	return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function requiredId(record: ApiRecord, field: string): string {
+	const value = record[field];
+	if (
+		(typeof value !== 'string' && typeof value !== 'number') ||
+		(typeof value === 'string' && !value.trim()) ||
+		(typeof value === 'number' && !Number.isFinite(value))
+	) {
+		throw new Error(`GET /stock-balance returned an invalid "${field}" field.`);
+	}
+	return String(value);
+}
+
+function requiredString(record: ApiRecord, field: string): string {
+	const value = record[field];
+	if (typeof value !== 'string') {
+		throw new Error(`GET /stock-balance returned an invalid "${field}" field.`);
+	}
+	return value;
+}
+
+function requiredNumber(record: ApiRecord, field: string): number {
+	const value = record[field];
+	if (typeof value !== 'number' || !Number.isFinite(value)) {
+		throw new Error(`GET /stock-balance returned an invalid "${field}" field.`);
+	}
+	return value;
+}
+
+function requiredBoolean(record: ApiRecord, field: string): boolean {
+	const value = record[field];
+	if (typeof value !== 'boolean') {
+		throw new Error(`GET /stock-balance returned an invalid "${field}" field.`);
+	}
+	return value;
+}
+
 export async function getStockBalanceReport(
 	filters: StockBalanceFilter,
 	actor: User
@@ -63,85 +105,72 @@ export async function getStockBalanceReport(
 	const scopeDivisionId = resolveDivisionFilter(actor, filters.divisionId);
 	if (scopeDivisionId === 'none') return [];
 
-	const db = readDb();
-	const divisionMap = new Map(db.divisions.map((d) => [d.id, d]));
-	const itemMap = new Map(db.items.map((i) => [i.id, i]));
+	const params = new URLSearchParams();
+	if (scopeDivisionId !== null) params.set('division_id', scopeDivisionId);
+	const search = filters.search?.trim() ?? '';
+	if (search) params.set('search', search);
+	if (filters.onlyInTransit) params.set('only_in_transit', 'true');
+	if (filters.includeZero) params.set('include_zero', 'true');
 
-	const baseRows = computeAllBalances(db);
-	const rowMap = new Map<string, StockBalanceRow>();
-	for (const row of baseRows) {
-		rowMap.set(`${row.divisionId}::${row.itemId}`, row);
+	const queryString = params.toString();
+	const endpoint = `stock-balance${queryString ? `?${queryString}` : ''}`;
+	const response = await fetch(`/api/${endpoint}`);
+	if (!response.ok) {
+		const details = (await response.text()).trim();
+		throw new Error(
+			`GET /${endpoint} failed (${response.status} ${response.statusText})${details ? `: ${details}` : ''}.`
+		);
 	}
 
-	// When showing zero-balance rows, include active (division x item) pairs with no ledger rows yet
-	if (filters.includeZero) {
-		const targetDivisions =
-			scopeDivisionId !== null
-				? db.divisions.filter((d) => d.id === scopeDivisionId)
-				: db.divisions.filter((d) => d.isActive);
-		const activeItems = db.items.filter((i) => i.isActive);
+	const payload: unknown = await response.json();
+	if (!Array.isArray(payload) || !payload.every(isApiRecord)) {
+		throw new Error(`GET /${endpoint} must return an array of objects.`);
+	}
 
-		for (const div of targetDivisions) {
-			for (const item of activeItems) {
-				const key = `${div.id}::${item.id}`;
-				if (!rowMap.has(key)) {
-					rowMap.set(key, {
-						divisionId: div.id,
-						itemId: item.id,
-						onHand: 0,
-						inTransitIn: 0,
-						inTransitOut: 0
-					});
-				}
+	const query = search.toLowerCase();
+	return payload
+		.map((record): EnrichedStockBalanceRow => ({
+			divisionId: requiredId(record, 'division_id'),
+			itemId: requiredId(record, 'item_id'),
+			onHand: requiredNumber(record, 'qty_on_hand'),
+			inTransitIn: requiredNumber(record, 'qty_intransit_in'),
+			inTransitOut: requiredNumber(record, 'qty_intransit_out'),
+			divisionCode: requiredString(record, 'division_code'),
+			divisionName: requiredString(record, 'division_name'),
+			isCentral: requiredBoolean(record, 'is_central'),
+			itemSku: requiredString(record, 'sku'),
+			itemName: requiredString(record, 'item_name'),
+			itemUnit: requiredString(record, 'unit'),
+			itemIsActive: requiredBoolean(record, 'is_active')
+		}))
+		.filter((row) => {
+			if (scopeDivisionId !== null && row.divisionId !== scopeDivisionId) return false;
+			if (
+				!filters.includeZero &&
+				row.onHand === 0 &&
+				row.inTransitIn === 0 &&
+				row.inTransitOut === 0
+			) {
+				return false;
 			}
-		}
-	}
-
-	const query = filters.search?.trim().toLowerCase() ?? '';
-	const results: EnrichedStockBalanceRow[] = [];
-
-	for (const row of rowMap.values()) {
-		if (scopeDivisionId !== null && row.divisionId !== scopeDivisionId) continue;
-
-		const isCompletelyZero =
-			row.onHand === 0 && row.inTransitIn === 0 && row.inTransitOut === 0;
-		if (!filters.includeZero && isCompletelyZero) continue;
-
-		if (filters.onlyInTransit && row.inTransitIn <= 0 && row.inTransitOut <= 0) continue;
-
-		const div = divisionMap.get(row.divisionId);
-		const item = itemMap.get(row.itemId);
-
-		const enriched: EnrichedStockBalanceRow = {
-			...row,
-			divisionCode: div?.code ?? '-',
-			divisionName: div?.name ?? row.divisionId,
-			isCentral: div?.isCentral ?? false,
-			itemSku: item?.sku ?? '-',
-			itemName: item?.name ?? row.itemId,
-			itemUnit: item?.unit ?? '-',
-			itemIsActive: item?.isActive ?? false
-		};
-
-		if (query) {
-			const hit =
-				enriched.itemSku.toLowerCase().includes(query) ||
-				enriched.itemName.toLowerCase().includes(query) ||
-				enriched.itemUnit.toLowerCase().includes(query) ||
-				enriched.divisionCode.toLowerCase().includes(query) ||
-				enriched.divisionName.toLowerCase().includes(query);
-			if (!hit) continue;
-		}
-
-		results.push(enriched);
-	}
-
-	return results.sort((a, b) => {
-		if (a.isCentral !== b.isCentral) return a.isCentral ? -1 : 1;
-		const divCmp = a.divisionName.localeCompare(b.divisionName);
-		if (divCmp !== 0) return divCmp;
-		return a.itemName.localeCompare(b.itemName);
-	});
+			if (filters.onlyInTransit && row.inTransitIn <= 0 && row.inTransitOut <= 0) {
+				return false;
+			}
+			if (!query) return true;
+			return [
+				row.itemSku,
+				row.itemName,
+				row.itemUnit,
+				row.divisionCode,
+				row.divisionName
+			].some((value) => value.toLowerCase().includes(query));
+		})
+		.sort((a, b) => {
+			if (a.isCentral !== b.isCentral) return a.isCentral ? -1 : 1;
+			const divCmp = a.divisionName.localeCompare(b.divisionName);
+			if (divCmp !== 0) return divCmp;
+			return a.itemName.localeCompare(b.itemName);
+		});
 }
 
 export async function getMovementLedgerReport(

@@ -94,11 +94,11 @@
 	async function handleAccept(): Promise<void> {
 		if (!session.user || !selectedDoc) return;
 		try {
-			const updated = await receiveTransfer(selectedDoc.id, session.user);
-			const divName = updated.toDivisionId
-				? (divisionMap.get(updated.toDivisionId)?.name ?? 'division')
+			await receiveTransfer(selectedDoc.id, session.user);
+			const divName = selectedDoc.toDivisionId
+				? (divisionMap.get(selectedDoc.toDivisionId)?.name ?? 'division')
 				: 'division';
-			toast.success(`Accepted ${updated.refNo} into ${divName} stock.`);
+			toast.success(`Accepted ${selectedDoc.refNo} into ${divName} stock.`);
 			session.notifyDataChanged();
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : 'Unable to accept transfer.');
