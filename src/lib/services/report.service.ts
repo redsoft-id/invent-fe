@@ -1,5 +1,4 @@
 import { canAccess } from '#lib/auth/permissions.ts';
-import { readDb } from '#lib/services/storage.ts';
 import type {
 	LedgerEntry,
 	LedgerMovementType,
@@ -58,38 +57,38 @@ function isApiRecord(value: unknown): value is ApiRecord {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function requiredId(record: ApiRecord, field: string): string {
+function requiredId(record: ApiRecord, field: string, endpoint = 'stock-balance'): string {
 	const value = record[field];
 	if (
 		(typeof value !== 'string' && typeof value !== 'number') ||
 		(typeof value === 'string' && !value.trim()) ||
 		(typeof value === 'number' && !Number.isFinite(value))
 	) {
-		throw new Error(`GET /stock-balance returned an invalid "${field}" field.`);
+		throw new Error(`GET /${endpoint} returned an invalid "${field}" field.`);
 	}
 	return String(value);
 }
 
-function requiredString(record: ApiRecord, field: string): string {
+function requiredString(record: ApiRecord, field: string, endpoint = 'stock-balance'): string {
 	const value = record[field];
 	if (typeof value !== 'string') {
-		throw new Error(`GET /stock-balance returned an invalid "${field}" field.`);
+		throw new Error(`GET /${endpoint} returned an invalid "${field}" field.`);
 	}
 	return value;
 }
 
-function requiredNumber(record: ApiRecord, field: string): number {
+function requiredNumber(record: ApiRecord, field: string, endpoint = 'stock-balance'): number {
 	const value = record[field];
 	if (typeof value !== 'number' || !Number.isFinite(value)) {
-		throw new Error(`GET /stock-balance returned an invalid "${field}" field.`);
+		throw new Error(`GET /${endpoint} returned an invalid "${field}" field.`);
 	}
 	return value;
 }
 
-function requiredBoolean(record: ApiRecord, field: string): boolean {
+function requiredBoolean(record: ApiRecord, field: string, endpoint = 'stock-balance'): boolean {
 	const value = record[field];
 	if (typeof value !== 'boolean') {
-		throw new Error(`GET /stock-balance returned an invalid "${field}" field.`);
+		throw new Error(`GET /${endpoint} returned an invalid "${field}" field.`);
 	}
 	return value;
 }
@@ -190,59 +189,75 @@ export async function getMovementLedgerReport(
 		return [];
 	}
 
-	const db = readDb();
-	const divisionMap = new Map(db.divisions.map((d) => [d.id, d]));
-	const itemMap = new Map(db.items.map((i) => [i.id, i]));
-	const query = filters.search?.trim().toLowerCase() ?? '';
-	const movementFilter = filters.movementType ?? 'all';
+	const params = new URLSearchParams();
+	if (scopeDivisionId !== null) params.set('division_id', scopeDivisionId);
+	if (filters.movementType && filters.movementType !== 'all') {
+		params.set('movement_type', filters.movementType);
+	}
+	if (dateFrom) params.set('date_from', dateFrom);
+	if (dateTo) params.set('date_to', dateTo);
+	const search = filters.search?.trim() ?? '';
+	if (search) params.set('search', search);
 
-	// Preserve insertion index so newest appended rows break same-date ties consistently
-	const indexed: { idx: number; entry: EnrichedLedgerEntry }[] = [];
-
-	for (let idx = 0; idx < db.ledger.length; idx++) {
-		const entry = db.ledger[idx];
-
-		if (scopeDivisionId !== null && entry.divisionId !== scopeDivisionId) continue;
-		if (movementFilter !== 'all' && entry.movementType !== movementFilter) continue;
-		if (dateFrom && entry.date < dateFrom) continue;
-		if (dateTo && entry.date > dateTo) continue;
-
-		const div = divisionMap.get(entry.divisionId);
-		const counterparty = entry.counterpartyDivisionId
-			? divisionMap.get(entry.counterpartyDivisionId)
-			: undefined;
-		const item = itemMap.get(entry.itemId);
-
-		const enriched: EnrichedLedgerEntry = {
-			...entry,
-			divisionCode: div?.code ?? '-',
-			divisionName: div?.name ?? entry.divisionId,
-			counterpartyDivisionName: counterparty?.name ?? null,
-			itemSku: item?.sku ?? '-',
-			itemName: item?.name ?? entry.itemId,
-			itemUnit: item?.unit ?? '-',
-			itemIsActive: item?.isActive ?? false
-		};
-
-		if (query) {
-			const hit =
-				enriched.refNo.toLowerCase().includes(query) ||
-				enriched.itemSku.toLowerCase().includes(query) ||
-				enriched.itemName.toLowerCase().includes(query) ||
-				enriched.note.toLowerCase().includes(query) ||
-				enriched.actorName.toLowerCase().includes(query) ||
-				enriched.divisionName.toLowerCase().includes(query);
-			if (!hit) continue;
-		}
-
-		indexed.push({ idx, entry: enriched });
+	const queryString = params.toString();
+	const resource = 'stock-movement-ledger';
+	const endpoint = `${resource}${queryString ? `?${queryString}` : ''}`;
+	const response = await fetch(`/api/${endpoint}`);
+	if (!response.ok) {
+		const details = (await response.text()).trim();
+		throw new Error(
+			`GET /${endpoint} failed (${response.status} ${response.statusText})${details ? `: ${details}` : ''}.`
+		);
 	}
 
-	return indexed
-		.sort((a, b) => {
-			const dateCmp = b.entry.date.localeCompare(a.entry.date);
-			if (dateCmp !== 0) return dateCmp;
-			return b.idx - a.idx;
-		})
-		.map((item) => item.entry);
+	const payload: unknown = await response.json();
+	if (!Array.isArray(payload) || !payload.every(isApiRecord)) {
+		throw new Error(`GET /${endpoint} must return an array of objects.`);
+	}
+
+	const entries = payload.map((record): EnrichedLedgerEntry => {
+		const movementType = requiredString(record, 'movement_type', resource);
+		if (
+			movementType !== 'RECEIVE_STOCK' &&
+			movementType !== 'SEND_OUT' &&
+			movementType !== 'RECEIVE_IN' &&
+			movementType !== 'SEND_CANCEL_RETURN' &&
+			movementType !== 'CONSUME'
+		) {
+			throw new Error(`GET /${resource} returned an unsupported "movement_type" field.`);
+		}
+
+		const counterpartyDivisionId =
+			record.counterparty_division_id === null
+				? null
+				: requiredId(record, 'counterparty_division_id', resource);
+
+		return {
+			id: requiredId(record, 'id', resource),
+			date: requiredString(record, 'date', resource),
+			refNo: requiredString(record, 'ref_no', resource),
+			documentId: requiredId(record, 'document_id', resource),
+			movementType,
+			divisionId: requiredId(record, 'division_id', resource),
+			counterpartyDivisionId,
+			itemId: requiredId(record, 'item_id', resource),
+			qtyChange: requiredNumber(record, 'qty_change', resource),
+			actorName: requiredString(record, 'actor_name', resource),
+			note: requiredString(record, 'note', resource),
+			divisionCode: requiredString(record, 'division_code', resource),
+			divisionName: requiredString(record, 'division_name', resource),
+			counterpartyDivisionName:
+				record.counterparty_division_name === null
+					? null
+					: requiredString(record, 'counterparty_division_name', resource),
+			itemSku: requiredString(record, 'sku', resource),
+			itemName: requiredString(record, 'item_name', resource),
+			itemUnit: requiredString(record, 'unit', resource),
+			itemIsActive: requiredBoolean(record, 'is_active', resource)
+		};
+	});
+
+	return entries
+		.filter((entry) => scopeDivisionId === null || entry.divisionId === scopeDivisionId)
+		.sort((a, b) => b.date.localeCompare(a.date));
 }

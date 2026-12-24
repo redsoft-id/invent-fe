@@ -4,7 +4,7 @@
 	import LineItemEditor from '#lib/components/inventory/LineItemEditor.svelte';
 	import PageHeader from '#lib/components/layout/PageHeader.svelte';
 	import {
-		getDocuments,
+		getPendingTransfers,
 		getStockBalanceMap,
 		sendTransfer
 	} from '#lib/services/inventory.service.ts';
@@ -12,7 +12,7 @@
 	import { todayIsoDate } from '#lib/services/storage.ts';
 	import { session } from '#lib/state/session.svelte.ts';
 	import { toast } from '#lib/state/toast.svelte.ts';
-	import type { Division, DocumentLine, InventoryDocument, Item } from '#lib/types/models.ts';
+	import type { Division, DocumentLine, InventoryDocument, Item, User } from '#lib/types/models.ts';
 
 	const allowed = $derived(session.user ? canAccess(session.user.role, 'tx.send') : false);
 
@@ -32,14 +32,14 @@
 
 	let requestSeq = 0;
 
-	async function loadData(): Promise<void> {
+	async function loadData(actor: User): Promise<void> {
 		const seq = ++requestSeq;
 		loading = true;
 		try {
-			const [divData, itemData, docData] = await Promise.all([
+			const [divData, itemData, pendingTransfers] = await Promise.all([
 				getDivisions(),
 				getItemSummaries(),
-				getDocuments()
+				getPendingTransfers(actor)
 			]);
 			const central = divData.find((d) => d.isCentral && d.isActive);
 			const stockMap = central ? await getStockBalanceMap(central.id) : {};
@@ -47,7 +47,7 @@
 			if (seq === requestSeq) {
 				divisions = divData;
 				items = itemData;
-				documents = docData;
+				documents = pendingTransfers;
 				centralOnHand = stockMap;
 
 				const targetDivs = divData.filter((d) => !d.isCentral && d.isActive);
@@ -66,8 +66,9 @@
 
 	$effect(() => {
 		void session.dataVersion;
-		if (allowed) {
-			void loadData();
+		const user = session.user;
+		if (allowed && user) {
+			void loadData(user);
 		} else {
 			loading = false;
 		}

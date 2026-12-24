@@ -9,6 +9,7 @@ During local development, master data is read from `http://127.0.0.1:3000` throu
 - `GET /users`: `user_id`, `full_name`, `email`, `role`, `division_id`, `is_active`
 - `GET /items`: `item_id`, `sku`, `item_name`, `unit`, `is_active`
 - `GET /divisions`: `division_id`, `code`, `name`, `is_central`, `is_active`
+- `GET /stock-movement-ledger`: optional `division_id`, `movement_type`, `date_from`, `date_to`, and `search` query parameters. Returns an array of ledger rows with `id`, `date`, `ref_no`, `document_id`, `movement_type`, `division_id`, `counterparty_division_id`, `item_id`, `qty_change`, `actor_name`, `note`, `division_code`, `division_name`, `counterparty_division_name`, `sku`, `item_name`, `unit`, and `is_active`.
 
 IDs may be strings or numbers. Roles must be `admin`, `central`, or `staff`. These master data endpoints are read-only integrations. Receive Stock submissions are sent to `POST /transfers/stock-in` with the selected central division, receipt date, user, reference number, notes, and item lines. Other create, edit, deactivate, and inventory operations still use the local demo store.
 
