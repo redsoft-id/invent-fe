@@ -67,7 +67,10 @@
 	$effect(() => {
 		void session.dataVersion;
 		const user = session.user;
-		if (allowed && user) {
+		if (!session.hydrated || !user) {
+			return;
+		}
+		if (allowed) {
 			void loadData(user);
 		} else {
 			loading = false;
@@ -135,14 +138,14 @@
 	subtitle="Dispatch stock from Central Warehouse to an operational division (In-Transit mode)."
 />
 
-{#if !allowed}
+{#if loading}
+	<div class="flex items-center justify-center py-16">
+		<span class="loading loading-spinner loading-md text-primary"></span>
+	</div>
+{:else if !allowed}
 	<div class="alert alert-error border border-error/30 bg-error/10 text-base-content">
 		<span class="text-sm">Only Admin and Central Warehouse can send transfers.</span>
 		<a href="/dashboard" class="btn btn-outline btn-sm">Back to Dashboard</a>
-	</div>
-{:else if loading}
-	<div class="flex items-center justify-center py-16">
-		<span class="loading loading-spinner loading-md text-primary"></span>
 	</div>
 {:else}
 	<div class="alert alert-info mb-5 border border-info/25 bg-info/10 text-sm text-base-content">

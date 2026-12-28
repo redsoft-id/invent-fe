@@ -381,6 +381,57 @@ function requiredTransferString(
 	return String(value);
 }
 
+function mapReceiveStockRecord(
+	record: Record<string, unknown>,
+	endpoint: string
+): InventoryDocument {
+	const status = requiredTransferString(record, 'status', endpoint);
+	if (
+		status !== 'PENDING' &&
+		status !== 'RECEIVED' &&
+		status !== 'CANCELLED' &&
+		status !== 'COMPLETED'
+	) {
+		throw new Error(`GET ${endpoint} returned an unsupported "status" field.`);
+	}
+
+	const rawItems = record.items;
+	if (!Array.isArray(rawItems) || !rawItems.every(isApiRecord)) {
+		throw new Error(`GET ${endpoint} returned an invalid "items" field.`);
+	}
+
+	const lines = rawItems.map((item) => {
+		const itemId = requiredTransferString(item, 'item_id', endpoint);
+		const qty = item.qty;
+		if (typeof qty !== 'number' || !Number.isFinite(qty) || qty <= 0) {
+			throw new Error(`GET ${endpoint} returned an invalid item "qty" field.`);
+		}
+		const notes = item.notes;
+		if (notes !== undefined && notes !== null && typeof notes !== 'string') {
+			throw new Error(`GET ${endpoint} returned an invalid item "notes" field.`);
+		}
+		return { itemId, qty, ...(typeof notes === 'string' && notes ? { notes } : {}) };
+	});
+
+	const notes = record.notes;
+	if (notes !== undefined && notes !== null && typeof notes !== 'string') {
+		throw new Error(`GET ${endpoint} returned an invalid "notes" field.`);
+	}
+
+	return {
+		id: requiredTransferString(record, 'stock_in_id', endpoint),
+		refNo: requiredTransferString(record, 'ref_number', endpoint),
+		type: 'RECEIVE_STOCK',
+		status,
+		date: requiredTransferString(record, 'received_at', endpoint),
+		note: typeof notes === 'string' ? notes : '',
+		fromDivisionId: null,
+		toDivisionId: requiredTransferString(record, 'to_division_id', endpoint),
+		lines,
+		createdBy: requiredTransferString(record, 'created_by', endpoint)
+	};
+}
+
 function mapTransferRecord(record: Record<string, unknown>, endpoint: string): InventoryDocument {
 	const status = requiredTransferString(record, 'status', endpoint);
 	if (status !== 'PENDING' && status !== 'RECEIVED' && status !== 'CANCELLED') {
@@ -444,7 +495,7 @@ export async function getPendingTransfers(actor: User): Promise<InventoryDocumen
 		params.set('to_division_id', actor.divisionId);
 	}
 
-	const endpoint = `/qtransfers?${params.toString()}`;
+	const endpoint = `${API_BASE_PATH}/qtransfers?${params.toString()}`;
 	const response = await fetch(endpoint);
 	if (!response.ok) {
 		const details = (await response.text()).trim();
@@ -467,6 +518,26 @@ export async function getPendingReceiveCount(actor: User): Promise<number> {
 	if (!canAccess(actor.role, 'tx.receive')) return 0;
 	const pending = await getPendingTransfers(actor);
 	return pending.length;
+}
+
+export async function getReceiveStockDocuments(): Promise<InventoryDocument[]> {
+	const endpoint = '/transfers/stock-in?limit=5';
+	const response = await fetch(`${API_BASE_PATH}${endpoint}`);
+	if (!response.ok) {
+		const details = (await response.text()).trim();
+		throw new Error(
+			`GET ${endpoint} failed (${response.status} ${response.statusText})${details ? `: ${details}` : ''}.`
+		);
+	}
+
+	const payload: unknown = await response.json();
+	if (!Array.isArray(payload) || !payload.every(isApiRecord)) {
+		throw new Error(`GET ${endpoint} must return an array of objects.`);
+	}
+
+	return payload
+		.map((record) => mapReceiveStockRecord(record, endpoint))
+		.sort((a, b) => b.date.localeCompare(a.date));
 }
 
 export async function getDocuments(): Promise<InventoryDocument[]> {

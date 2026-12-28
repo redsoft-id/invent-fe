@@ -86,9 +86,6 @@ function requiredBoolean(record: ApiRecord, field: string, endpoint: string): bo
 }
 
 function requiredRole(record: ApiRecord): Role {
-
-	console.log('record:', record);
-	
 	switch (requiredString(record, 'role', 'users')) {
 		case 'admin':
 			return 'admin';
@@ -351,8 +348,6 @@ export async function setItemActive(id: string, isActive: boolean, actor: User):
 
 export async function getUsers(): Promise<User[]> {
 	const records = await getApiRecords('users');
-	console.log('getUsers() => records:', records);
-
 	return records
 		.map((record) => {
 			const divisionId = record.division_id;

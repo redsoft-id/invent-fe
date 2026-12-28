@@ -3,7 +3,10 @@
 	import LineItemEditor from '#lib/components/inventory/LineItemEditor.svelte';
 	import StatusBadge from '#lib/components/inventory/StatusBadge.svelte';
 	import PageHeader from '#lib/components/layout/PageHeader.svelte';
-	import { getDocuments, receiveStock } from '#lib/services/inventory.service.ts';
+	import {
+		getReceiveStockDocuments,
+		receiveStock
+	} from '#lib/services/inventory.service.ts';
 	import { getDivisions, getItemSummaries } from '#lib/services/master.service.ts';
 	import { todayIsoDate } from '#lib/services/storage.ts';
 	import { session } from '#lib/state/session.svelte.ts';
@@ -34,7 +37,7 @@
 			const [divData, itemData, docData] = await Promise.all([
 				getDivisions(),
 				getItemSummaries(),
-				getDocuments()
+				getReceiveStockDocuments()
 			]);
 			if (seq === requestSeq) {
 				divisions = divData;
