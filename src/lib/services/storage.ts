@@ -119,9 +119,9 @@ export function computeAllBalances(db: DatabaseState): StockBalanceRow[] {
 
 export function createSeedDatabase(): DatabaseState {
 	const divisions: Division[] = [
-		{ id: 'div-central', code: 'CTR', name: 'Central Warehouse', isCentral: true, isActive: true },
-		{ id: 'div-ops', code: 'OPS', name: 'Operations', isCentral: false, isActive: true },
-		{ id: 'div-mkt', code: 'MKT', name: 'Marketing', isCentral: false, isActive: true },
+		{ id: 'central', code: 'CTR', name: 'Central Warehouse', isCentral: true, isActive: true },
+		{ id: 'prod', code: 'OPS', name: 'Operations', isCentral: false, isActive: true },
+		{ id: 'mkt', code: 'MKT', name: 'Marketing', isCentral: false, isActive: true },
 		{ id: 'div-it', code: 'ITD', name: 'IT Support', isCentral: false, isActive: true }
 	];
 
@@ -139,7 +139,7 @@ export function createSeedDatabase(): DatabaseState {
 			name: 'Warehouse Lead',
 			email: 'central@stockflow.local',
 			role: 'central',
-			divisionId: 'div-central',
+			divisionId: 'central',
 			isActive: true
 		},
 		{
@@ -147,7 +147,7 @@ export function createSeedDatabase(): DatabaseState {
 			name: 'Ops Coordinator',
 			email: 'ops@stockflow.local',
 			role: 'staff',
-			divisionId: 'div-ops',
+			divisionId: 'prod',
 			isActive: true
 		},
 		{
@@ -155,7 +155,7 @@ export function createSeedDatabase(): DatabaseState {
 			name: 'Marketing Staff',
 			email: 'mkt@stockflow.local',
 			role: 'staff',
-			divisionId: 'div-mkt',
+			divisionId: 'mkt',
 			isActive: true
 		}
 	];
@@ -182,7 +182,7 @@ export function createSeedDatabase(): DatabaseState {
 		date: '2026-12-10',
 		note: 'Initial supplier restock',
 		fromDivisionId: null,
-		toDivisionId: 'div-central',
+		toDivisionId: 'central',
 		lines: [
 			{ itemId: 'itm-01', qty: 50 },
 			{ itemId: 'itm-02', qty: 30 },
@@ -205,8 +205,8 @@ export function createSeedDatabase(): DatabaseState {
 		status: 'RECEIVED',
 		date: '2026-12-12',
 		note: 'Weekly Operations replenishment',
-		fromDivisionId: 'div-central',
-		toDivisionId: 'div-ops',
+		fromDivisionId: 'central',
+		toDivisionId: 'prod',
 		lines: [
 			{ itemId: 'itm-01', qty: 10 },
 			{ itemId: 'itm-04', qty: 6 },
@@ -225,7 +225,7 @@ export function createSeedDatabase(): DatabaseState {
 		status: 'COMPLETED',
 		date: '2026-12-14',
 		note: 'Floor dispatch desk usage',
-		fromDivisionId: 'div-ops',
+		fromDivisionId: 'prod',
 		toDivisionId: null,
 		lines: [
 			{ itemId: 'itm-01', qty: 4 },
@@ -243,8 +243,8 @@ export function createSeedDatabase(): DatabaseState {
 		status: 'PENDING',
 		date: '2026-12-17',
 		note: 'Restock crate #2 (awaiting confirmation)',
-		fromDivisionId: 'div-central',
-		toDivisionId: 'div-ops',
+		fromDivisionId: 'central',
+		toDivisionId: 'prod',
 		lines: [
 			{ itemId: 'itm-02', qty: 5 },
 			{ itemId: 'itm-05', qty: 4 },
@@ -259,7 +259,7 @@ export function createSeedDatabase(): DatabaseState {
 			refNo: doc1.refNo,
 			documentId: doc1.id,
 			movementType: 'RECEIVE_STOCK',
-			divisionId: 'div-central',
+			divisionId: 'central',
 			counterpartyDivisionId: null,
 			actorName: doc1.createdBy,
 			note: doc1.note,
@@ -271,8 +271,8 @@ export function createSeedDatabase(): DatabaseState {
 			refNo: doc2.refNo,
 			documentId: doc2.id,
 			movementType: 'SEND_OUT',
-			divisionId: 'div-central',
-			counterpartyDivisionId: 'div-ops',
+			divisionId: 'central',
+			counterpartyDivisionId: 'prod',
 			actorName: doc2.createdBy,
 			note: doc2.note,
 			lines: doc2.lines,
@@ -283,8 +283,8 @@ export function createSeedDatabase(): DatabaseState {
 			refNo: doc2.refNo,
 			documentId: doc2.id,
 			movementType: 'RECEIVE_IN',
-			divisionId: 'div-ops',
-			counterpartyDivisionId: 'div-central',
+			divisionId: 'prod',
+			counterpartyDivisionId: 'central',
 			actorName: doc2.resolvedBy ?? 'Ops Coordinator',
 			note: doc2.note,
 			lines: doc2.lines,
@@ -295,7 +295,7 @@ export function createSeedDatabase(): DatabaseState {
 			refNo: doc3.refNo,
 			documentId: doc3.id,
 			movementType: 'CONSUME',
-			divisionId: 'div-ops',
+			divisionId: 'prod',
 			counterpartyDivisionId: null,
 			actorName: doc3.createdBy,
 			note: doc3.note,
@@ -307,8 +307,8 @@ export function createSeedDatabase(): DatabaseState {
 			refNo: doc4.refNo,
 			documentId: doc4.id,
 			movementType: 'SEND_OUT',
-			divisionId: 'div-central',
-			counterpartyDivisionId: 'div-ops',
+			divisionId: 'central',
+			counterpartyDivisionId: 'prod',
 			actorName: doc4.createdBy,
 			note: doc4.note,
 			lines: doc4.lines,

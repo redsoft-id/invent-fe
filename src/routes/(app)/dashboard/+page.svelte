@@ -1,7 +1,10 @@
 <script lang="ts">
 	import StatusBadge from '#lib/components/inventory/StatusBadge.svelte';
 	import PageHeader from '#lib/components/layout/PageHeader.svelte';
-	import { computeAllBalances, readDb } from '#lib/services/storage.ts';
+	import {
+		getDashboardData,
+		type DashboardData
+	} from '#lib/services/dashboard.service.ts';
 	import { session } from '#lib/state/session.svelte.ts';
 
 	interface StatCard {
@@ -17,132 +20,131 @@
 		primary?: boolean;
 	}
 
-	const snapshot = $derived.by(() => {
-		void session.dataVersion;
-		return readDb();
-	});
+	let dashboard = $state<DashboardData | null>(null);
+	let dashboardError = $state('');
+	let loading = $state(false);
+	let requestSeq = 0;
 
-	const balances = $derived(computeAllBalances(snapshot));
-	const divisionMap = $derived(new Map(snapshot.divisions.map((d) => [d.id, d])));
-	const itemMap = $derived(new Map(snapshot.items.map((i) => [i.id, i])));
-
-	const centralDivision = $derived(snapshot.divisions.find((d) => d.isCentral && d.isActive));
-
-	const currentDivisionName = $derived.by(() => {
+	async function loadDashboard(): Promise<void> {
 		const user = session.user;
-		if (!user?.divisionId) return 'All divisions';
-		return divisionMap.get(user.divisionId)?.name ?? 'Your division';
+		const seq = ++requestSeq;
+		if (!user) {
+			dashboard = null;
+			loading = false;
+			return;
+		}
+
+		loading = true;
+		dashboardError = '';
+		try {
+			const data = await getDashboardData(user);
+			if (seq === requestSeq) dashboard = data;
+		} catch (err) {
+			if (seq === requestSeq) {
+				dashboard = null;
+				dashboardError = err instanceof Error ? err.message : 'Failed to load dashboard.';
+			}
+		} finally {
+			if (seq === requestSeq) loading = false;
+		}
+	}
+
+	$effect(() => {
+		void session.dataVersion;
+		void session.user?.id;
+		void session.user?.role;
+		void session.user?.divisionId;
+		void loadDashboard();
 	});
+
+	const currentDivisionName = $derived(
+		dashboard?.scope.divisionName ??
+			(session.user?.role === 'admin'
+				? 'All divisions'
+				: session.user?.role === 'central'
+					? 'Central Warehouse'
+					: 'Your division')
+	);
 
 	const statCards = $derived.by<StatCard[]>(() => {
-		const user = session.user;
-		if (!user) return [];
+		if (!dashboard || !session.user) return [];
 
-		if (user.role === 'admin') {
-			const activeItems = snapshot.items.filter((i) => i.isActive);
-			const activeDivisions = snapshot.divisions.filter((d) => d.isActive);
-			const inTransitDocs = snapshot.documents.filter(
-				(d) => d.type === 'TRANSFER' && d.status === 'PENDING'
-			);
-
-			const totalByItem = new Map<string, number>();
-			for (const row of balances) {
-				totalByItem.set(row.itemId, (totalByItem.get(row.itemId) ?? 0) + row.onHand);
-			}
-			const zeroBalanceCount = activeItems.filter((i) => (totalByItem.get(i.id) ?? 0) <= 0).length;
-
+		if ('active_items_count' in dashboard.metrics) {
+			const metrics = dashboard.metrics;
 			return [
 				{
 					label: 'Active Items',
-					value: activeItems.length,
-					desc: `${snapshot.items.length - activeItems.length} inactive hidden in forms`
+					value: metrics.active_items_count,
+					desc: 'Active inventory items'
 				},
 				{
 					label: 'Active Divisions',
-					value: activeDivisions.length,
+					value: metrics.active_divisions_count,
 					desc: 'Includes Central Warehouse'
 				},
 				{
 					label: 'In-Transit Transfers',
-					value: inTransitDocs.length,
+					value: metrics.pending_transfers_count,
 					desc: 'Awaiting division confirmation',
-					tone: inTransitDocs.length > 0 ? 'warning' : 'default'
+					tone: metrics.pending_transfers_count > 0 ? 'warning' : 'default'
 				},
 				{
 					label: 'Zero-Balance Items',
-					value: zeroBalanceCount,
+					value: metrics.zero_balance_items_count,
 					desc: 'Active items at 0 total stock',
-					tone: zeroBalanceCount > 0 ? 'error' : 'success'
+					tone: metrics.zero_balance_items_count > 0 ? 'error' : 'success'
 				}
 			];
 		}
 
-		if (user.role === 'central') {
-			const centralRows = centralDivision
-				? balances.filter((r) => r.divisionId === centralDivision.id)
-				: [];
-			const totalUnitsOnHand = centralRows.reduce((sum, r) => sum + r.onHand, 0);
-			const unitsInTransit = centralRows.reduce((sum, r) => sum + r.inTransitOut, 0);
-			const pendingDocs = snapshot.documents.filter(
-				(d) => d.type === 'TRANSFER' && d.status === 'PENDING'
-			).length;
-			const receiptDocs = snapshot.documents.filter((d) => d.type === 'RECEIVE_STOCK').length;
-
+		if ('central_units_on_hand' in dashboard.metrics) {
+			const metrics = dashboard.metrics;
 			return [
 				{
 					label: 'Units On-Hand',
-					value: totalUnitsOnHand,
+					value: metrics.central_units_on_hand,
 					desc: 'Available in Central Warehouse'
 				},
 				{
 					label: 'In-Transit Shipments',
-					value: pendingDocs,
+					value: metrics.pending_transfers_count,
 					desc: 'Sent, awaiting acceptance',
-					tone: pendingDocs > 0 ? 'warning' : 'default'
+					tone: metrics.pending_transfers_count > 0 ? 'warning' : 'default'
 				},
 				{
 					label: 'Units In-Transit',
-					value: unitsInTransit,
+					value: metrics.units_in_transit,
 					desc: 'Deducted from Central balance'
 				},
 				{
 					label: 'Supplier Receipts',
-					value: receiptDocs,
+					value: metrics.supplier_receipt_count,
 					desc: 'Completed Receive Stock docs'
 				}
 			];
 		}
 
-		// Division Staff
-		const divRows = user.divisionId
-			? balances.filter((r) => r.divisionId === user.divisionId)
-			: [];
-		const skusInStock = divRows.filter((r) => r.onHand > 0).length;
-		const totalUnits = divRows.reduce((sum, r) => sum + r.onHand, 0);
-		const consumeDocs = snapshot.documents.filter(
-			(d) => d.type === 'CONSUME' && d.fromDivisionId === user.divisionId
-		).length;
-
+		const metrics = dashboard.metrics;
 		return [
 			{
 				label: 'Pending Receive',
-				value: session.pendingReceiveCount,
+				value: metrics.pending_receive_count,
 				desc: 'Incoming deliveries to review',
-				tone: session.pendingReceiveCount > 0 ? 'warning' : 'default'
+				tone: metrics.pending_receive_count > 0 ? 'warning' : 'default'
 			},
 			{
 				label: 'Items in Stock',
-				value: skusInStock,
+				value: metrics.skus_in_stock,
 				desc: 'Unique SKUs with stock > 0'
 			},
 			{
 				label: 'Units On-Hand',
-				value: totalUnits,
+				value: metrics.units_on_hand,
 				desc: `Available in ${currentDivisionName}`
 			},
 			{
 				label: 'Consumption Docs',
-				value: consumeDocs,
+				value: metrics.consumption_docs_count,
 				desc: 'Recorded usage submissions'
 			}
 		];
@@ -171,27 +173,12 @@
 		];
 	});
 
-	const recentMovements = $derived.by(() => {
-		const user = session.user;
-		if (!user) return [];
-
-		const scopeDivisionId =
-			user.role === 'staff'
-				? user.divisionId
-				: user.role === 'central'
-					? (centralDivision?.id ?? user.divisionId)
-					: null;
-
-		const filtered = scopeDivisionId
-			? snapshot.ledger.filter((entry) => entry.divisionId === scopeDivisionId)
-			: snapshot.ledger;
-
-		// Newest date first; preserve latest appended order on ties
-		return [...filtered]
-			.reverse()
-			.sort((a, b) => b.date.localeCompare(a.date))
-			.slice(0, 5);
-	});
+	const recentMovements = $derived(dashboard?.recentMovements ?? []);
+	const pendingReceiveCount = $derived(
+		dashboard && 'pending_receive_count' in dashboard.metrics
+			? dashboard.metrics.pending_receive_count
+			: 0
+	);
 
 	const valueToneClass: Record<NonNullable<StatCard['tone']>, string> = {
 		default: 'text-base-content',
@@ -221,15 +208,27 @@
 	{/snippet}
 </PageHeader>
 
-{#if session.user?.role === 'staff' && session.pendingReceiveCount > 0}
+{#if pendingReceiveCount > 0}
 	<div class="alert alert-warning mb-6 border border-warning/30 bg-warning/10 text-base-content">
 		<span class="text-sm">
-			You have <strong>{session.pendingReceiveCount}</strong> incoming transfer{session.pendingReceiveCount === 1 ? '' : 's'} waiting for acceptance or rejection.
+			You have <strong>{pendingReceiveCount}</strong> incoming transfer{pendingReceiveCount === 1 ? '' : 's'} waiting for acceptance or rejection.
 		</span>
 		<a href="/transactions/receive" class="btn btn-sm btn-warning">Open Receive Queue</a>
 	</div>
 {/if}
 
+{#if loading}
+	<div class="flex items-center justify-center py-14">
+		<span class="loading loading-spinner loading-md text-primary"></span>
+	</div>
+{:else if dashboardError}
+	<div class="alert alert-error mb-6 border border-error/30 bg-error/10 text-base-content" role="alert">
+		<span class="text-sm">{dashboardError}</span>
+		<button type="button" class="btn btn-sm btn-outline" onclick={() => void loadDashboard()}>
+			Retry
+		</button>
+	</div>
+{:else}
 <!-- Summary Cards -->
 <section class="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
 	{#each statCards as card (card.label)}
@@ -278,20 +277,16 @@
 					</thead>
 					<tbody>
 						{#each recentMovements as entry (entry.id)}
-							{@const item = itemMap.get(entry.itemId)}
-							{@const div = divisionMap.get(entry.divisionId)}
 							<tr>
 								<td class="whitespace-nowrap text-xs text-base-content/75">{entry.date}</td>
 								<td class="font-mono text-xs font-medium whitespace-nowrap">{entry.refNo}</td>
 								<td><StatusBadge movement={entry.movementType} /></td>
 								<td>
-									<div class="font-medium text-base-content">{item?.name ?? entry.itemId}</div>
-									{#if item}
-										<div class="text-[11px] text-base-content/50">{item.sku}</div>
-									{/if}
+									<div class="font-medium text-base-content">{entry.itemName}</div>
+									<div class="text-[11px] text-base-content/50">{entry.sku}</div>
 								</td>
 								<td class="whitespace-nowrap text-xs text-base-content/75">
-									{div?.name ?? entry.divisionId}
+									{entry.divisionName}
 								</td>
 								<td
 									class={`text-right font-mono text-xs font-semibold whitespace-nowrap ${
@@ -299,9 +294,7 @@
 									}`}
 								>
 									{entry.qtyChange > 0 ? `+${entry.qtyChange}` : entry.qtyChange}
-									{#if item}
-										<span class="font-sans font-normal text-base-content/50"> {item.unit}</span>
-									{/if}
+									<span class="font-sans font-normal text-base-content/50"> {entry.unit}</span>
 								</td>
 								<td class="whitespace-nowrap text-xs text-base-content/70">{entry.actorName}</td>
 							</tr>
@@ -312,3 +305,4 @@
 		{/if}
 	</div>
 </section>
+{/if}

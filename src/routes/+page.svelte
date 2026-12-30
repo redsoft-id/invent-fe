@@ -16,7 +16,7 @@
 		submitting = true;
 
 		try {
-			const user = await session.loginByEmail(email);
+			const user = await session.loginByEmail(email, password);
 			toast.success(`Signed in as ${user.name}.`);
 			await goto('/dashboard');
 		} catch (err) {
@@ -158,7 +158,7 @@
 			<div class="space-y-1">
 				<h2 class="text-2xl font-bold tracking-tight text-base-content">Sign in</h2>
 				<p class="text-sm text-base-content/65">
-					Use a seeded account email or jump straight in with a demo role.
+					Use an account email and password <span class="font-mono">123456</span>.
 				</p>
 			</div>
 
@@ -186,10 +186,11 @@
 					<input
 						type="password"
 						class="input w-full"
-						placeholder="Any password (demo mode)"
+						placeholder="123456"
 						autocomplete="current-password"
 						bind:value={password}
 						disabled={submitting}
+						required
 					/>
 				</fieldset>
 

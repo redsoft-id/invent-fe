@@ -445,9 +445,14 @@ function mapTransferRecord(record: Record<string, unknown>, endpoint: string): I
 
 	const lines = rawItems.map((item) => {
 		const itemId = requiredTransferString(item, 'item_id', endpoint);
-		const qty = item.qty;
-		if (typeof qty !== 'number' || !Number.isFinite(qty) || qty <= 0) {
-			throw new Error(`GET ${endpoint} returned an invalid item "qty" field.`);
+		const rawQty = item.qty_sent ?? item.qty;
+		const qty = typeof rawQty === 'number'
+			? rawQty
+			: typeof rawQty === 'string' && rawQty.trim()
+				? Number(rawQty)
+				: Number.NaN;
+		if (!Number.isFinite(qty) || qty <= 0) {
+			throw new Error(`GET ${endpoint} returned an invalid item "qty_sent" field.`);
 		}
 		const notes = item.notes;
 		if (notes !== undefined && notes !== null && typeof notes !== 'string') {
@@ -470,14 +475,25 @@ function mapTransferRecord(record: Record<string, unknown>, endpoint: string): I
 		throw new Error(`GET ${endpoint} returned an invalid "notes" field.`);
 	}
 
+	const fromDivisionId =
+		record.from_division_id === null || record.from_division_id === undefined
+			? null
+			: requiredTransferString(record, 'from_division_id', endpoint);
+	const sentAt =
+		typeof record.sent_at === 'string'
+			? record.sent_at
+			: typeof record.sent_at === 'number'
+				? String(record.sent_at)
+				: '';
+
 	return {
 		id: requiredTransferString(record, 'transfer_id', endpoint),
 		refNo: requiredTransferString(record, 'ref_number', endpoint),
 		type: 'TRANSFER',
 		status,
-		date: requiredTransferString(record, 'sent_at', endpoint),
+		date: sentAt,
 		note: typeof notes === 'string' ? notes : '',
-		fromDivisionId: requiredTransferString(record, 'from_division_id', endpoint),
+		fromDivisionId,
 		toDivisionId: requiredTransferString(record, 'to_division_id', endpoint),
 		lines,
 		createdBy: requiredTransferString(record, 'created_by', endpoint),

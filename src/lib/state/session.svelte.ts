@@ -42,8 +42,8 @@ class SessionStore {
 		return this.#hydratePromise;
 	}
 
-	async loginByEmail(email: string): Promise<User> {
-		const user = await authLoginByEmail(email);
+	async loginByEmail(email: string, password: string): Promise<User> {
+		const user = await authLoginByEmail(email, password);
 		this.#setSession(user);
 		return user;
 	}
